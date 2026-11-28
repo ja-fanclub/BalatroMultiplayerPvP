@@ -311,6 +311,8 @@ function PVP.reset_game_states()
 		pincher_unlock = false,
 		asteroids = 0,
 		pizza_discards = 0,
+		-- lib/opponent_fx.lua
+		fx = { effects = {}, applied = {}, facts = {}, seen = {}, outbox = {}, seq = 0 },
 		disable_live_and_timer_hud = false,
 		timers_forgiven = 0,
 		stats = {

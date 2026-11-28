@@ -540,12 +540,18 @@ PVP.setup_lobby_mirror = function(lobby)
 	-- The snapshot restores lobby state, not this client's pending round report.
 	lobby:on(MPAPI.LobbyEvent.SNAPSHOT_APPLIED, function(snapshot)
 		PVP.reconcile_round(snapshot.hostId)
+		-- Back after a drop: resend our recent PVP.FX messages (repeats get skipped).
+		if G.STAGE == G.STAGES.RUN then PVP.FX.resend() end
 	end)
 
 	-- Replay tails come with the Nakama rejoin itself.
 	lobby:on(MPAPI.LobbyEvent.REPLAY_TAIL, function(tails)
 		PVP.RECONNECT_TAIL.receive_pushed_tails(tails)
 		if G.STAGE ~= G.STAGES.RUN then return end
+		-- PVP.FX messages we missed while away.
+		for _, tail in ipairs(tails or {}) do
+			PVP.FX.catch_up(tail.playerId, tail.events)
+		end
 		local opponent_id = PVP.get_opponent_id()
 		if opponent_id then
 			PVP.RECONNECT_TAIL.catch_up(opponent_id)

@@ -21,6 +21,7 @@ function ease_ante(mod)
 			func = function()
 				G.GAME.round_resets.ante = G.GAME.round_resets.ante + mod
 				check_and_set_high_score("furthest_ante", G.GAME.round_resets.ante)
+				PVP.FX.refresh() -- new ante: PVP.FX effects for it start, last ante's end
 				-- Practice ends after ante 8: real matches suppress vanilla's native
 				-- win_ante=8 trigger (see game_state.lua's update_new_round) to continue
 				-- past it via the lives system; practice has no lives system, so this is
