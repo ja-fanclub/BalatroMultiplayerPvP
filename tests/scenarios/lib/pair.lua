@@ -218,6 +218,55 @@ function P.jump_to_pvp(ante)
 	}
 end
 
+-- BMP_DISCONNECT=<seconds>: one player, picked at random, loses its connection at a random
+-- moment in the next 90 seconds and can't reconnect for that long (its connect attempts fail,
+-- like a dead network, so MPAPI's normal retries bring it back after). Over 5 seconds, the
+-- other player sees the disconnected overlay.
+function P.random_disconnect()
+	local seconds = tonumber(os.getenv("BMP_DISCONNECT"))
+	if not seconds then return { wait = 0 } end
+	return P.steps(
+		only(roles[1], {
+			run = function()
+				math.randomseed(os.time())
+				P.put("dc_role", roles[math.random(#roles)])
+				P.put("dc_after", math.random(5, 90))
+			end,
+		}),
+		P.sync("dc_picked"),
+		{
+			run = function()
+				if P.get("dc_role") ~= role then return end
+				local from = love.timer.getTime() + tonumber(P.get("dc_after"))
+				local to, offline = from + seconds, false
+				P.note(("goes offline in %ss for %ss"):format(P.get("dc_after"), seconds))
+				local client = MPAPI.get_connection().nakama_client
+				local create_socket = client.create_socket
+				client.create_socket = function(...)
+					local s = create_socket(...)
+					if offline then s.connect = function(cb)
+						cb(false, "pair: offline")
+					end end
+					return s
+				end
+				local update = love.update
+				love.update = function(dt)
+					local now = love.timer.getTime()
+					if not offline and now >= from and now < to then
+						offline = true
+						P.note("offline now")
+						MPAPI.networking.nakama_lobby._drop_socket()
+					elseif offline and now >= to then
+						offline = false
+						P.note("back online")
+					end
+					return update(dt)
+				end
+			end,
+		}
+	)
+end
+
 -- Saves this side's next frame as <role>.<name>.png in the run dir. The capture
 -- lands at the end of the frame, so give the next step a short wait.
 function P.screenshot(name)
@@ -259,14 +308,33 @@ end
 
 -- From round eval: cash out and leave the shop, until the next blind select or
 -- until stop() (e.g. an overlay that gates the shop).
+-- Waits for the shop to finish opening and only clicks Next Round once: leaving too early
+-- crashed in update_shop ("attempt to index field 'shop'").
+local SHOP_SETTLE = 2
 function P.next_round(stop)
+	local shop_since, left_shop
 	return {
 		until_ = function()
 			P.note_state()
 			if stop and stop() then return true end
+			if G.STATE == G.STATES.SHOP then
+				shop_since = shop_since or love.timer.getTime()
+			else
+				shop_since, left_shop = nil, false
+			end
 			if not G.CONTROLLER.locked then
-				local button = G.STATE == G.STATES.ROUND_EVAL and find_button("cash_out_button")
-					or G.STATE == G.STATES.SHOP and find_button("next_round_button")
+				local button
+				if G.STATE == G.STATES.ROUND_EVAL then
+					button = find_button("cash_out_button")
+				elseif
+					G.STATE == G.STATES.SHOP
+					and G.shop
+					and not left_shop
+					and love.timer.getTime() - shop_since >= SHOP_SETTLE
+				then
+					button = find_button("next_round_button")
+					left_shop = button ~= nil
+				end
 				if button then button:click() end
 			end
 			return G.STATE == G.STATES.BLIND_SELECT and G.blind_select_opts ~= nil
