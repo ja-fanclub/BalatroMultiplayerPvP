@@ -20,9 +20,8 @@ function Card:sell_card()
 	-- RLOG's sell opcode is now recorded once, generically, by
 	-- BalatroMultiplayerAPI/api/replay/generic_codes.lua's own Card:sell_card
 	-- hook (wrapping the same underlying method) -- nothing left to do here.
-	-- §18.2: tell the opponent a card was sold -- any of their cards watching
-	-- for opponent_selling_card (e.g. Taxes) reacts via their own calculate.
-	if PVP.LOBBY.code then MPAPI.broadcast_opponent_context({ opponent_selling_card = true }) end
+	-- Tell the opponent a card was sold (Taxes reads it).
+	if PVP.LOBBY.code then PVP.FX.report("sold", 1) end
 	return sell_card_ref(self)
 end
 

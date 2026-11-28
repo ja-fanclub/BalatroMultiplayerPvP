@@ -1,12 +1,17 @@
--- The opponent's sells are recorded once, outside any joker (pvp_api/actions/opponent_context.lua);
--- Taxes only reads them.
+-- The opponent's sells since their last PvP blind: last ante's Boss shop plus this ante's Small
+-- and Big. Before PvP starts, every sell so far (ante 0's Boss means before their first blind).
 local function next_taxes_total_mult_gain(card)
-	return PVP.OPPONENT_RECORD.taxes_mult_gain(
-		PVP.GAME.enemy.sells_per_ante,
-		G.GAME.round_resets.ante,
-		PVP.LOBBY.config.pvp_start_round,
-		card.ability.extra.mult_gain
-	)
+	local ante = G.GAME.round_resets.ante
+	local first = ante <= PVP.LOBBY.config.pvp_start_round and 0 or ante - 1
+	local sells = 0
+	for a = first, ante do
+		for _, blind in ipairs({ "Small", "Big", "Boss" }) do
+			if (a > first or blind == "Boss") and not (a == ante and blind == "Boss") then
+				sells = sells + PVP.FX.opponent_fact("sold", a, blind)
+			end
+		end
+	end
+	return sells * card.ability.extra.mult_gain
 end
 
 SMODS.Atlas({

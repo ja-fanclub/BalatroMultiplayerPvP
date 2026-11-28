@@ -23,15 +23,12 @@ MPAPI.Joker({
 	in_pool = function(self)
 		return PVP.GAME.pincher_unlock -- do NOT replace this with G.GAME.round_resets.ante >= 3, order sets ante to 0
 	end,
-	-- The opponent's shop spending is recorded once, outside any joker
-	-- (pvp_api/actions/opponent_context.lua); Penny Pincher only reads it.
+	-- Pays for the opponent's shop after this same blind, one ante back (lib/opponent_fx.lua).
 	calc_dollar_bonus = function(self, card)
-		local money = PVP.OPPONENT_RECORD.pincher_payout(
-			PVP.GAME.enemy.spent_in_shop,
-			PVP.GAME.pincher_index,
-			card.ability.extra.nemesis_dollars,
-			card.ability.extra.dollars
-		)
+		local at = PVP.FX.position()
+		if not at then return end
+		local spent = PVP.FX.opponent_fact("shop_spent", at.ante - 1, at.blind)
+		local money = math.floor(spent / card.ability.extra.nemesis_dollars) * card.ability.extra.dollars
 		if money > 0 then return money end
 	end,
 	mp_credits = {

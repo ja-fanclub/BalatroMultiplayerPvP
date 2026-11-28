@@ -107,8 +107,6 @@ G.FUNCS.skip_blind = function(e)
 			temp_furthest_blind = G.GAME.round_resets.ante * 10 + 1
 		end
 
-		PVP.GAME.pincher_index = PVP.GAME.pincher_index + 1
-
 		PVP.GAME.furthest_blind = (temp_furthest_blind > PVP.GAME.furthest_blind) and temp_furthest_blind
 			or PVP.GAME.furthest_blind
 

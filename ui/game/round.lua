@@ -7,13 +7,6 @@ function ease_ante(mod)
 		-- Prevents easing multiple times at once
 		if PVP.GAME.antes_keyed[PVP.GAME.ante_key] then return end
 
-		-- pizza: remove discards
-		if PVP.GAME.pizza_discards > 0 then
-			G.GAME.round_resets.discards = G.GAME.round_resets.discards - PVP.GAME.pizza_discards
-			ease_discard(-PVP.GAME.pizza_discards)
-			PVP.GAME.pizza_discards = 0
-		end
-
 		PVP.GAME.antes_keyed[PVP.GAME.ante_key] = true
 		PVP.ACTIONS.set_ante(G.GAME.round_resets.ante + mod)
 		G.E_MANAGER:add_event(Event({

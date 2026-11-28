@@ -66,7 +66,6 @@ MPAPI.Blind({
 		-- No-animation timer: opponent skip adds time immediately.
 		if skips and PVP.GAME.enemy.skips ~= skips then
 			for _ = 1, skips - PVP.GAME.enemy.skips do
-				PVP.GAME.enemy.spent_in_shop[#PVP.GAME.enemy.spent_in_shop + 1] = 0
 				-- Old timer: the opponent catching up takes back this player's skip time.
 				if same_opponent then
 					PVP.GAME.enemy.skips_before_pvp = (PVP.GAME.enemy.skips_before_pvp or 0) + 1
