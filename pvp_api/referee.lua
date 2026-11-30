@@ -417,6 +417,50 @@ local function resolve_pending_death()
 	return true
 end
 
+-- True when the player is playing blind_key ("ante:slot") right now, from their
+-- location (referee_on_location). Unknown (an older client, a takeover) is false.
+local function playing_blind(pl, blind_key)
+	return pl.location_playing == true
+		and pl.location_ante ~= nil
+		and pl.location_slot ~= nil
+		and PVP.PendingDeath.blind_key(pl.location_ante, pl.location_slot) == blind_key
+end
+
+local SLOT_ORDER = { Small = 0, Big = 1, Boss = 2 }
+
+-- How many blinds the player still has to finish, counting blind_key ("ante:slot")
+-- and the one they are in or have next, from their location. nil when unknown.
+local function blinds_left(pl, blind_key)
+	local ante, slot = tostring(blind_key):match("^(%d+):(%a+)$")
+	if not (ante and SLOT_ORDER[slot] and pl.location_ante and SLOT_ORDER[pl.location_slot]) then
+		return nil
+	end
+	return (tonumber(ante) * 3 + SLOT_ORDER[slot]) - (pl.location_ante * 3 + SLOT_ORDER[pl.location_slot]) + 1
+end
+
+-- True when the player has more lives than blinds left before getting past blind_key:
+-- each failed blind costs one life, so they can't run out first.
+local function cannot_lose(pl, blind_key)
+	local left = blinds_left(pl, blind_key)
+	return left ~= nil and pl.lives > left
+end
+
+-- A 2-player death on a blind the survivor hasn't reached is kept from the survivor
+-- until they enter that blind or get past it, so they can't skip on the news.
+-- Returns the survivor's id when `dead`'s death on `blind_key` is kept from them.
+local function survivor_kept_unaware(dead, blind_key)
+	local survivor_id = opponent_of(dead.id)
+	if not (is_two_player_match() and blind_key and survivor_id) or PVP.REF.pending_death then
+		return nil
+	end
+	local results = PVP.REF.blind_results[survivor_id]
+	local survivor = ref_player(survivor_id)
+	if (results and results[blind_key] ~= nil) or playing_blind(survivor, blind_key) or cannot_lose(survivor, blind_key) then
+		return nil
+	end
+	return survivor_id
+end
+
 -- Asks the server to hold the run open for a pending death. is_current (optional)
 -- says whether the pending death is still the one asked about; a hold that answers
 -- after it settled is released at once. on_refused runs when the server cannot
@@ -454,7 +498,22 @@ local function begin_pending_death(dead)
 	if not (is_two_player_match() and blind_key and opponent_id) or PVP.REF.pending_death then
 		return false
 	end
-	PVP.REF.pending_death = { player_id = dead.id, opponent_id = opponent_id, blind_key = blind_key, held = 0 }
+	local survivor = ref_player(opponent_id)
+	if cannot_lose(survivor, blind_key) then
+		-- More lives than blinds left: nothing to wait for.
+		return false
+	end
+	local entered = playing_blind(survivor, blind_key)
+	-- hidden: the survivor hasn't reached that blind, so isn't told until they enter
+	-- it (referee_on_location) or get past it. entered: they are in it.
+	PVP.REF.pending_death = {
+		player_id = dead.id,
+		opponent_id = opponent_id,
+		blind_key = blind_key,
+		held = 0,
+		hidden = survivor_kept_unaware(dead, blind_key) ~= nil,
+		entered = entered,
+	}
 	if resolve_pending_death() then
 		return true
 	end
@@ -469,6 +528,7 @@ local function begin_pending_death(dead)
 			player_id = pending.player_id,
 			opponent_id = pending.opponent_id,
 			blind_key = pending.blind_key,
+			hidden_from = pending.hidden and pending.opponent_id or nil,
 		})
 		PVP.referee_checkpoint()
 	end)
@@ -1001,7 +1061,7 @@ local function lose_life(pl, unguarded)
 	if not unguarded then
 		pl.lives_blocker = true
 	end
-	broadcast("pvp_player_lives", { player_id = pl.id, lives = pl.lives, lost = 1 })
+	broadcast("pvp_player_lives", { player_id = pl.id, lives = pl.lives, lost = 1, hidden_from = PVP.REF.lives_hidden_from })
 end
 
 -- The teammates of `team` (everyone of it still in the lobby), as ref players.
@@ -1948,7 +2008,10 @@ function PVP.referee_on_fail_round(from)
 	end
 	local pl = ref_player(from)
 	if PVP.LOBBY.config.death_on_round_loss then
+		-- A last life lost on a blind the survivor hasn't reached is kept from them.
+		PVP.REF.lives_hidden_from = pl.lives == 1 and survivor_kept_unaware(pl, pl.failed_blind) or nil
 		team_lose_life(pl)
+		PVP.REF.lives_hidden_from = nil
 	end
 	if PVP.REF.pending_death then
 		resolve_pending_death()
@@ -2031,6 +2094,44 @@ function PVP.referee_on_blind_result(from, params)
 		announce_eliminations()
 		settle_many_pending()
 	end
+end
+
+-- A player's location (pvp_location): whether they are playing a blind, the ante and
+-- the next blind they have to finish. Checked against a pending death every time the
+-- survivor moves on: once they have more lives than blinds left they win there and
+-- then; a survivor kept unaware who enters that blind (on their last life, so) is
+-- told and must finish it.
+function PVP.referee_on_location(from, params)
+	if not is_host() or not PVP.REF.players[from] then
+		return
+	end
+	local pl = ref_player(from)
+	pl.location_playing = type(params.location) == "string" and params.location:find("^loc_playing") ~= nil
+	pl.location_ante = tonumber(params.ante)
+	pl.location_slot = params.slot
+	local pending = PVP.REF.pending_death
+	if not (pending and pending.opponent_id == from) then
+		return
+	end
+	if cannot_lose(pl, pending.blind_key) then
+		PVP.REF.pending_death = nil
+		declare_outcome({ winner_id = from })
+	elseif not pending.entered and playing_blind(pl, pending.blind_key) then
+		pending.entered = true
+		if pending.hidden then
+			pending.hidden = false
+			local dead = ref_player(pending.player_id)
+			broadcast("pvp_player_lives", { player_id = dead.id, lives = dead.lives, lost = 1 })
+			broadcast("pvp_death_pending", {
+				player_id = pending.player_id,
+				opponent_id = pending.opponent_id,
+				blind_key = pending.blind_key,
+			})
+		end
+	else
+		return
+	end
+	PVP.referee_checkpoint()
 end
 
 -- A player left while a pending death waits (called on every client from

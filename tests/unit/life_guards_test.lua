@@ -328,3 +328,166 @@ test("a 1.0.4 run save (old blocker field, no newer keys) loads with its guard s
 	PVP.referee_on_fail_round("b")
 	equal(lives_of("b"), 3)
 end)
+
+-- A pending death in a 1v1: the survivor isn't told until they enter the blind their
+-- opponent died on or get past it.
+
+local function last_sent(key, player_id)
+	for i = #sent, 1, -1 do
+		if sent[i].key == key and (player_id == nil or sent[i].params.player_id == player_id) then
+			return sent[i].params
+		end
+	end
+	return nil
+end
+
+-- Where the host ("b") is: playing ante 3's `slot`, or (playing false) in the shop or
+-- on blind select before it.
+local function host_at(slot, playing)
+	PVP.referee_on_location("b", {
+		location = playing and "loc_playing-bl_big" or "loc_shop-bl_big",
+		ante = 3,
+		slot = slot,
+	})
+end
+
+-- The guest ("a") loses their only life on ante 3's Big Blind; the host has `lives`.
+local function guest_dies(lives, place)
+	setup("pair", 2, 1)
+	MPAPI.has_server_referee = function()
+		return false
+	end
+	PVP.LOBBY.config.death_on_round_loss = true
+	PVP.REF.players.b.lives = lives
+	if place then
+		place()
+	end
+	PVP.referee_on_blind_result("a", { ante = 3, blind = "Big", beaten = false })
+	PVP.referee_on_fail_round("a")
+end
+
+local function kept_from_host()
+	assert(PVP.REF.pending_death, "the pending death starts")
+	equal(last_sent("pvp_player_lives", "a").hidden_from, "b")
+	equal(last_sent("pvp_death_pending").hidden_from, "b")
+	equal(last_sent("pvp_win"), nil)
+end
+
+local function host_told()
+	equal(last_sent("pvp_player_lives", "a").hidden_from, nil)
+	equal(last_sent("pvp_death_pending").hidden_from, nil)
+end
+
+local function host_wins()
+	equal(PVP.REF.pending_death, nil)
+	equal(last_sent("pvp_win").winner_id, "b")
+end
+
+test("survivor already past the blind wins at once", function()
+	guest_dies(1, function()
+		PVP.referee_on_blind_result("b", { ante = 3, blind = "Big", beaten = true })
+	end)
+	host_wins()
+end)
+
+test("survivor in that blind with lives to spare wins at once", function()
+	guest_dies(2, function()
+		host_at("Big", true)
+	end)
+	host_wins()
+end)
+
+test("survivor in that blind on their last life is told and must finish it", function()
+	guest_dies(1, function()
+		host_at("Big", true)
+	end)
+	assert(PVP.REF.pending_death, "the pending death starts")
+	host_told()
+	equal(last_sent("pvp_win"), nil)
+end)
+
+test("shopping before that blind with 2 lives: more lives than blinds left, wins at once", function()
+	guest_dies(2, function()
+		host_at("Big", false)
+	end)
+	host_wins()
+end)
+
+test("shopping before the Small Blind with 2 lives: 2 blinds left, isn't told", function()
+	guest_dies(2, function()
+		host_at("Small", false)
+	end)
+	kept_from_host()
+end)
+
+test("shopping before the Small Blind with 3 lives: more lives than blinds left, wins at once", function()
+	guest_dies(3, function()
+		host_at("Small", false)
+	end)
+	host_wins()
+end)
+
+test("playing the Small Blind with 2 lives isn't told; getting past it wins", function()
+	guest_dies(2, function()
+		host_at("Small", true)
+	end)
+	kept_from_host()
+	-- Beat it: now shopping before the Big Blind, 2 lives for 1 blind.
+	host_at("Big", false)
+	host_wins()
+end)
+
+test("playing the Small Blind with 2 lives and failing it: on 1 life, still not told", function()
+	guest_dies(2, function()
+		host_at("Small", true)
+	end)
+	PVP.REF.players.b.lives = 1
+	host_at("Big", false)
+	kept_from_host()
+end)
+
+test("an unaware survivor who enters that blind on their last life is told then", function()
+	guest_dies(1, function()
+		host_at("Big", false)
+	end)
+	host_at("Big", true)
+	assert(PVP.REF.pending_death, "still pending")
+	host_told()
+	equal(last_sent("pvp_win"), nil)
+end)
+
+test("an unaware survivor who skips that blind wins", function()
+	guest_dies(1, function()
+		host_at("Big", false)
+	end)
+	PVP.referee_on_blind_result("b", { ante = 3, blind = "Big", beaten = true })
+	host_wins()
+end)
+
+test("a survivor out on an earlier blind loses: the opponent got further", function()
+	guest_dies(1, function()
+		host_at("Small", true)
+	end)
+	kept_from_host()
+	PVP.referee_on_blind_result("b", { ante = 3, blind = "Small", beaten = false })
+	PVP.referee_on_fail_round("b")
+	equal(last_sent("pvp_win").winner_id, "a")
+end)
+
+test("a survivor out on that same blind draws", function()
+	guest_dies(1, function()
+		host_at("Big", true)
+	end)
+	PVP.referee_on_blind_result("b", { ante = 3, blind = "Big", beaten = false })
+	PVP.referee_on_fail_round("b")
+	equal(PVP.REF.pending_death, nil)
+	equal(last_sent("pvp_win").draw, true)
+end)
+
+test("an older client without its location isn't told until it gets past", function()
+	guest_dies(3, nil)
+	-- No location: lives can't be weighed against blinds left, so it waits.
+	kept_from_host()
+	PVP.referee_on_blind_result("b", { ante = 3, blind = "Big", beaten = true })
+	host_wins()
+end)
