@@ -355,7 +355,9 @@ function Game:update(dt)
 
 	local is_no_animation_timer = PVP.is_layer_active("no_animation_timer")
 	local is_pressure_timer = PVP.is_layer_active("pressure_timer")
-	local is_pvp_boss = PVP.is_pvp_boss()
+	-- Not is_pvp_boss: that stays true on the cash out after the PvP, and the
+	-- branches below would never tick there, so a player could stall on it.
+	local is_pvp_boss = PVP.in_pvp_blind()
 	local is_pvp_timer = PVP.is_layer_active("pvp_timer") and is_pvp_boss
 
 	-- Tick gating differs by layer:

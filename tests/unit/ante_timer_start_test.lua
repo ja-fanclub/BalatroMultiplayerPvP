@@ -44,6 +44,7 @@ local function setup(timer_started)
 		ACTIONS = {},
 		timer_is_local = function() return false end,
 		is_pvp_boss = function() return false end,
+		in_pvp_blind = function() return false end,
 		is_layer_active = function() return false end,
 	}
 	local handler = assert((loadstring or load)(chunk))()

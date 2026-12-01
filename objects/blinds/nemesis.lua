@@ -125,3 +125,10 @@ function PVP.is_pvp_boss()
 	if not G.GAME or not G.GAME.blind or not G.GAME.blind.config.blind then return false end
 	return G.GAME.blind.config.blind.key == "bl_mp_nemesis" or G.GAME.blind.pvp
 end
+
+-- The PvP blind is being played: picked and not over yet. is_pvp_boss stays true
+-- after it ends, on the cash out, because G.GAME.blind is not replaced until the
+-- next blind is picked. end_round clears in_blind.
+function PVP.in_pvp_blind()
+	return PVP.is_pvp_boss() and G.GAME.blind.in_blind or false
+end
