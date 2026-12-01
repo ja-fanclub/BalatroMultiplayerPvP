@@ -5,6 +5,7 @@
 -- MPAPI PR #83); the old match swaps in main's old shuffle (copied below). Everyone shows
 -- their deck, then discards through it on the Small blind. What changes is how far apart
 -- host's and guest's matching cards are drawn, so the end prints those gaps for both matches.
+-- The windows sit 2 by 2 (new match on top, host on the left) and discard in step.
 -- Needs MPAPI on the PR #83 branch. Run with scripts/run_pair.sh pair_order_old_vs_new.
 local P = assert(SMODS.load_file("tests/scenarios/lib/pair.lua", "MultiplayerPvP"))()
 
@@ -182,8 +183,17 @@ local function lobby()
 	return MPAPI.get_current_lobby()
 end
 
+-- 2 by 2 on the main screen: new match on top, old below; host left, guest right
+local function place_window()
+	local dw, dh = love.window.getDesktopDimensions()
+	local top, bar = 30, 28 -- menu bar, title bar
+	local w, h = math.floor(dw / 2), math.floor((dh - top) / 2) - bar
+	love.window.updateMode(w, h)
+	love.window.setPosition((SIDE == "host" and 0 or 1) * w, top + (NEW and 0 or 1) * (h + bar))
+end
+
 local order -- the deck right after the Small blind's shuffle
-local last_discard = 0
+local last_discard, discards = 0, 0
 
 -- print one match's pairs; returns the total and largest gap, and how many pairs
 local function report(match)
@@ -199,6 +209,11 @@ local function report(match)
 end
 
 return P.steps(
+	{
+		run = function()
+			pcall(place_window)
+		end,
+	},
 	P.connect(),
 	-- two private lobbies on the same seed: new_host + new_guest, old_host + old_guest
 	P.only({ "new_host", "old_host" }, {
@@ -310,15 +325,23 @@ return P.steps(
 		end,
 	},
 	P.sync("all_in_blind"),
-	-- discard the five leftmost cards about every 1.5 seconds until the deck runs out
+	-- all four discard the five leftmost cards together, about every 1.5 seconds, so the
+	-- same draw lands at the same moment in every window; a finished deck stops waiting
 	{
 		until_ = function()
+			if #G.deck.cards == 0 and not G.CONTROLLER.locked then
+				P.put("discards_" .. P.role, "done")
+				return true
+			end
 			local now = love.timer.getTime()
+			for _, role in ipairs(P.roles) do
+				local theirs = P.get("discards_" .. role) or "0"
+				if theirs ~= "done" and tonumber(theirs) < discards then return false end
+			end
 			if
 				G.STATE == G.STATES.SELECTING_HAND
 				and not G.CONTROLLER.locked
 				and #G.play.cards == 0
-				and #G.deck.cards > 0
 				and #G.hand.cards > 0
 				and now - last_discard > 1.5
 			then
@@ -328,8 +351,10 @@ return P.steps(
 					G.hand:add_to_highlighted(G.hand.cards[i], true)
 				end
 				G.FUNCS.discard_cards_from_highlighted()
+				discards = discards + 1
+				P.put("discards_" .. P.role, discards)
 			end
-			return #G.deck.cards == 0 and not G.CONTROLLER.locked
+			return false
 		end,
 		timeout = 300,
 		run = function(S)
