@@ -257,16 +257,31 @@ local function find_button(id)
 	end
 end
 
+-- The shop has finished sliding in. Until then vanilla's update_shop has an event
+-- reading G.shop each frame, and Next Round (which removes G.shop) crashes it.
+local function shop_settled()
+	return G.STATE_COMPLETE and G.shop and math.abs(G.shop.T.y - G.shop.VT.y) < 0.05
+end
+
 -- From round eval: cash out and leave the shop, until the next blind select or
 -- until stop() (e.g. an overlay that gates the shop).
 function P.next_round(stop)
+	local settled_at
 	return {
 		until_ = function()
 			P.note_state()
 			if stop and stop() then return true end
+			if G.STATE == G.STATES.SHOP and shop_settled() then
+				settled_at = settled_at or love.timer.getTime()
+			else
+				settled_at = nil
+			end
 			if not G.CONTROLLER.locked then
 				local button = G.STATE == G.STATES.ROUND_EVAL and find_button("cash_out_button")
-					or G.STATE == G.STATES.SHOP and find_button("next_round_button")
+					or G.STATE == G.STATES.SHOP
+						and settled_at
+						and love.timer.getTime() - settled_at > 1
+						and find_button("next_round_button")
 				if button then button:click() end
 			end
 			return G.STATE == G.STATES.BLIND_SELECT and G.blind_select_opts ~= nil
