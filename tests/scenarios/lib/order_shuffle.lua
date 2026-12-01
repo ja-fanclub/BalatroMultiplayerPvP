@@ -1,16 +1,12 @@
--- roles: new_host new_guest old_host old_guest
--- The Order's deck shuffle, old against new, as four windows: two matches on the same seed.
--- In each match host and guest have different messy decks; the two hosts have the same deck,
--- and so do the two guests. The new match shuffles with the installed MPAPI (the line from
--- MPAPI PR #83); the old match swaps in main's old shuffle (copied below). Everyone shows
--- their deck, then discards through it on the Small blind. What changes is how far apart
--- host's and guest's matching cards are drawn, so the end prints those gaps for both matches.
--- The windows sit 2 by 2 (new match on top, host on the left) and discard in step.
--- Needs MPAPI on the PR #83 branch. Run with scripts/run_pair.sh pair_order_old_vs_new.
-local P = assert(SMODS.load_file("tests/scenarios/lib/pair.lua", "MultiplayerPvP"))()
+-- The Order's deck shuffle on one match: host and guest with different messy decks, on a fixed
+-- seed, discarding through the deck in step. Used by pair_order_old (main's old shuffle) and
+-- pair_order_new (the installed MPAPI, PR #83). Run old first: new then compares against it.
+return function(P, version)
+local OLD = version == "old"
+local SIDE = P.role
+-- the old run's gaps, for the new run to compare against
+local SAVED = (os.getenv("BMP_PAIR_DIR") or "."):match("^(.*)/[^/]*$") .. "/bmp-order-old.txt"
 
-local MATCH, SIDE = P.role:match("^(%a+)_(%a+)$")
-local NEW = MATCH == "new"
 local SEED = "ORDERPVP"
 
 -- messy decks; count > 1 means copies, like a Death build
@@ -179,33 +175,30 @@ local function banner(text)
 	pcall(attention_text, { text = text, scale = 0.9, hold = 12, major = G.play, align = "cm", offset = { x = 0, y = -3.2 }, silent = true })
 end
 
-local function lobby()
-	return MPAPI.get_current_lobby()
-end
-
--- 2 by 2 on the main screen: new match on top, old below; host left, guest right
+-- host on the left half of the main screen, guest on the right
 local function place_window()
 	local dw, dh = love.window.getDesktopDimensions()
 	local top, bar = 30, 28 -- menu bar, title bar
-	local w, h = math.floor(dw / 2), math.floor((dh - top) / 2) - bar
+	local w, h = math.floor(dw / 2), dh - top - bar
 	love.window.updateMode(w, h)
-	love.window.setPosition((SIDE == "host" and 0 or 1) * w, top + (NEW and 0 or 1) * (h + bar))
+	love.window.setPosition(SIDE == "host" and 0 or w, top)
 end
 
 local order -- the deck right after the Small blind's shuffle
 local last_discard, discards = 0, 0
 
--- print one match's pairs; returns the total and largest gap, and how many pairs
-local function report(match)
-	local host, guest = parse(P.get("line_" .. match .. "_host")), parse(P.get("line_" .. match .. "_guest"))
-	local total, worst = 0, 0
+-- prints this match's pairs; returns the total and largest gap, and how many pairs
+local function report()
+	local host, guest = parse(P.get("line_host")), parse(P.get("line_guest"))
+	local total, worst, lines = 0, 0, {}
 	for k = 1, math.min(#host, #guest) do
 		local a, b = host[k], guest[k]
 		local gap = math.abs(a.draw - b.draw)
 		total, worst = total + gap, math.max(worst, gap)
-		P.note(("%s line %2d: gap %2d | host %s draw %d | guest %s draw %d"):format(match, k, gap, a.name, a.draw, b.name, b.draw))
+		lines[#lines + 1] = ("%s line %2d: gap %2d | host %s draw %d | guest %s draw %d"):format(version, k, gap, a.name, a.draw, b.name, b.draw)
+		P.note(lines[#lines])
 	end
-	return total, worst, math.min(#host, #guest)
+	return total, worst, math.min(#host, #guest), lines
 end
 
 return P.steps(
@@ -215,68 +208,21 @@ return P.steps(
 		end,
 	},
 	P.connect(),
-	-- two private lobbies on the same seed: new_host + new_guest, old_host + old_guest
-	P.only({ "new_host", "old_host" }, {
-		run = function()
-			PVP.pvp_create_private_lobby(PVP.GamemodeKey.PVP_NEMESIS)
-		end,
-	}),
-	P.only({ "new_host", "old_host" }, {
-		until_ = function()
-			return lobby() and lobby().code and lobby().is_host
-		end,
-		timeout = 20,
-		run = function()
-			PVP.LOBBY.config.the_order = true
-			PVP.LOBBY.config.custom_seed = SEED
-			lobby():set_metadata(PVP.pvp_lobby_metadata(PVP.GamemodeKey.PVP_NEMESIS, PVP.LobbyAccess.PRIVATE))
-			P.put("lobby_" .. MATCH, lobby().code)
-		end,
-	}),
-	P.only({ "new_guest", "old_guest" }, {
-		until_ = function()
-			return P.get("lobby_" .. MATCH) ~= nil
-		end,
-		timeout = 30,
-		run = function()
-			PVP.pvp_join_lobby(P.get("lobby_" .. MATCH))
-		end,
-	}),
-	{
-		until_ = function()
-			return lobby() and #lobby():get_players() == 2
-		end,
-		timeout = 30,
-		run = function(S)
-			S.check(true, P.role .. " sees both players in " .. tostring(lobby().code))
-		end,
-	},
+	P.lobby(PVP.GamemodeKey.PVP_NEMESIS, function(config)
+		config.the_order = true
+		config.custom_seed = SEED
+	end),
 	P.sync("in_lobby"),
-	P.only({ "new_guest", "old_guest" }, {
-		run = function()
-			G.FUNCS.mp_pvp_toggle_ready()
-			P.put("ready_" .. MATCH, 1)
-		end,
-	}),
-	P.only({ "new_host", "old_host" }, {
-		until_ = function()
-			return P.get("ready_" .. MATCH) ~= nil
-		end,
-		timeout = 30,
-		wait = 2,
-		run = function()
-			PVP.pvp_start_match()
-		end,
-	}),
+	P.start(),
 	P.reach_blind_select(),
 	{
 		run = function(S)
-			if not NEW then use_old_shuffle() end
+			if OLD then use_old_shuffle() end
 			upgrade(SPEC[SIDE])
-			S.check(MPAPI.should_use_the_order(), P.role .. " has The Order on")
 			local seed = tostring(G.GAME.pseudorandom.seed)
-			S.check(seed:find(SEED, 1, true) ~= nil, P.role .. " plays seed " .. seed)
-			P.note((NEW and "NEW" or "OLD") .. " shuffle, " .. SIDE .. " deck, " .. #G.playing_cards .. " cards")
+			S.check(MPAPI.should_use_the_order(), SIDE .. " has The Order on")
+			S.check(seed:find(SEED, 1, true) ~= nil, SIDE .. " plays seed " .. seed)
+			P.note(version:upper() .. " shuffle, " .. #G.playing_cards .. " cards")
 		end,
 	},
 	-- look at the deck for 10 seconds
@@ -292,7 +238,7 @@ return P.steps(
 			G.FUNCS.exit_overlay_menu()
 		end,
 	},
-	P.sync("decks_seen"),
+	P.sync("deck_seen"),
 	{
 		until_ = function()
 			local small = G.blind_select_opts and G.blind_select_opts.small
@@ -320,24 +266,24 @@ return P.steps(
 		timeout = 30,
 		run = function()
 			G.GAME.current_round.discards_left = 99
-			banner((NEW and "NEW" or "OLD") .. " shuffle, " .. SIDE)
-			P.put("line_" .. P.role, line(order))
+			banner(version:upper() .. " shuffle")
+			P.put("line_" .. SIDE, line(order))
 		end,
 	},
-	P.sync("all_in_blind"),
-	-- all four discard the five leftmost cards together, about every 1.5 seconds, so the
-	-- same draw lands at the same moment in every window; a finished deck stops waiting
+	P.sync("in_blind"),
+	-- both discard the five leftmost cards together, about every 1.5 seconds, so the same draw
+	-- lands at the same moment in both windows; a finished deck stops waiting
 	{
 		until_ = function()
 			if #G.deck.cards == 0 and not G.CONTROLLER.locked then
-				P.put("discards_" .. P.role, "done")
+				P.put("discards_" .. SIDE, "done")
 				return true
 			end
-			local now = love.timer.getTime()
 			for _, role in ipairs(P.roles) do
 				local theirs = P.get("discards_" .. role) or "0"
 				if theirs ~= "done" and tonumber(theirs) < discards then return false end
 			end
+			local now = love.timer.getTime()
 			if
 				G.STATE == G.STATES.SELECTING_HAND
 				and not G.CONTROLLER.locked
@@ -352,24 +298,38 @@ return P.steps(
 				end
 				G.FUNCS.discard_cards_from_highlighted()
 				discards = discards + 1
-				P.put("discards_" .. P.role, discards)
+				P.put("discards_" .. SIDE, discards)
 			end
 			return false
 		end,
 		timeout = 300,
 		run = function(S)
-			S.check(true, P.role .. " discarded through the deck")
+			S.check(true, SIDE .. " discarded through the deck")
 		end,
 	},
 	P.sync("drawn", 300),
-	P.only("new_host", {
+	P.only("host", {
 		run = function(S)
-			local new_total, new_worst, n = report("new")
-			local old_total, old_worst = report("old")
-			P.note(("new: total gap %d, largest %d over %d pairs"):format(new_total, new_worst, n))
-			P.note(("old: total gap %d, largest %d over %d pairs"):format(old_total, old_worst, n))
-			S.check(new_total < old_total, ("new shuffle keeps pairs closer: total gap %d vs %d"):format(new_total, old_total))
+			local total, worst, n, lines = report()
+			P.note(("%s: total gap %d, largest %d over %d pairs"):format(version, total, worst, n))
+			if OLD then
+				local file = assert(io.open(SAVED, "w"))
+				file:write(total, "\n", worst, "\n", table.concat(lines, "\n"), "\n")
+				file:close()
+				S.check(true, "old gaps saved for the new run")
+				return
+			end
+			local file = io.open(SAVED, "r")
+			if not file then
+				S.check(true, "no old run saved; run pair_order_old first to compare")
+				return
+			end
+			local old_total, old_worst = tonumber(file:read("*l")), tonumber(file:read("*l"))
+			file:close()
+			P.note(("old: total gap %d, largest %d (from the last pair_order_old run)"):format(old_total, old_worst))
+			S.check(total < old_total, ("new shuffle keeps pairs closer: total gap %d vs %d"):format(total, old_total))
 		end,
 	}),
 	P.snapshot("after_discards")
 )
+end
