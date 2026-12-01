@@ -1,4 +1,4 @@
--- The Order's deck shuffle on one match: host and guest with different messy decks, on a fixed
+-- The Order's deck shuffle on one match: 4 Red Seal Glass Q♥ against 4 Red Seal Glass J♣, on a fixed
 -- seed, 4 discards in step, with the deck view before and after. Used by pair_order_old (main's old shuffle) and
 -- pair_order_new (the installed MPAPI, PR #83). Run old first: new then compares against it.
 return function(P, version)
@@ -9,29 +9,11 @@ local SAVED = (os.getenv("BMP_PAIR_DIR") or "."):match("^(.*)/[^/]*$") .. "/bmp-
 
 local SEED = "ORDERPVP"
 
--- messy decks; count > 1 means copies, like a Death build. Both are 59 cards with 12 enhanced
--- and 3 plain copies, in different groups (host 4/2/2, guest 3/2/3).
+-- host has 4 Red Seal Glass Q♥, guest 4 Red Seal Glass J♣ (the base card plus 3 copies),
+-- otherwise standard decks: 55 cards each
 local SPEC = {
-	host = {
-		{ id = 13, suit = "Spades", enh = "m_gold", count = 4 },
-		{ id = 12, suit = "Hearts", enh = "m_glass", seal = "Red", count = 2 },
-		{ id = 6, suit = "Hearts", enh = "m_stone", count = 2 },
-		{ id = 14, suit = "Spades", count = 3 },
-		{ id = 3, suit = "Clubs", enh = "m_mult", edition = "polychrome" },
-		{ id = 11, suit = "Diamonds", enh = "m_steel", seal = "Gold" },
-		{ id = 5, suit = "Diamonds", enh = "m_lucky", edition = "foil" },
-		{ id = 10, suit = "Spades", enh = "m_bonus" },
-	},
-	guest = {
-		{ id = 11, suit = "Clubs", enh = "m_glass", seal = "Red", count = 3 },
-		{ id = 9, suit = "Diamonds", enh = "m_gold", count = 2 },
-		{ id = 4, suit = "Clubs", enh = "m_stone", count = 3 },
-		{ id = 12, suit = "Diamonds", count = 3 },
-		{ id = 7, suit = "Spades", enh = "m_steel", seal = "Purple", edition = "holo" },
-		{ id = 5, suit = "Diamonds", enh = "m_lucky" },
-		{ id = 4, suit = "Spades", enh = "m_mult" },
-		{ id = 8, suit = "Hearts", enh = "m_wild" },
-	},
+	host = { { id = 12, suit = "Hearts", enh = "m_glass", seal = "Red", count = 4 } },
+	guest = { { id = 11, suit = "Clubs", enh = "m_glass", seal = "Red", count = 4 } },
 }
 
 -- main's old deck shuffle (api/the_order/shuffle.lua before PR #83): one list per suit+rank
@@ -306,6 +288,16 @@ return P.steps(
 			S.check(true, SIDE .. " discarded " .. DISCARDS .. " times")
 		end,
 	},
+	{
+		run = function()
+			local in_deck, drawn = {}, 0
+			for _, c in ipairs(G.deck.cards) do in_deck[c] = true end
+			for _, c in ipairs(G.playing_cards) do
+				if c.config.center_key == "m_glass" and not in_deck[c] then drawn = drawn + 1 end
+			end
+			P.put("glass_" .. SIDE, drawn)
+		end,
+	},
 	P.sync("discarded"),
 	-- the deck view again, 10 seconds
 	{
@@ -323,6 +315,8 @@ return P.steps(
 	P.sync("drawn"),
 	P.only("host", {
 		run = function(S)
+			P.note(("%s shuffle after %d discards: host drew %s of 4 Glass Q♥, guest drew %s of 4 Glass J♣"):format(
+				version, DISCARDS, P.get("glass_host"), P.get("glass_guest")))
 			local total, worst, n, lines = report()
 			P.note(("%s: total gap %d, largest %d over %d pairs"):format(version, total, worst, n))
 			if OLD then
