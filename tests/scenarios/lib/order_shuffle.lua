@@ -273,7 +273,7 @@ return P.steps(
 		end,
 	},
 	P.sync("in_blind"),
-	-- both discard the five leftmost cards together, 4 times, about every 1.5 seconds, so the
+	-- both discard the five rightmost (lowest-ranked) cards together, 4 times, about every 1.5 seconds, so the
 	-- same draw lands at the same moment in both windows
 	{
 		until_ = function()
@@ -291,7 +291,7 @@ return P.steps(
 			then
 				last_discard = now
 				G.hand:unhighlight_all()
-				for i = 1, math.min(5, #G.hand.cards) do
+				for i = #G.hand.cards, math.max(1, #G.hand.cards - 4), -1 do
 					G.hand:add_to_highlighted(G.hand.cards[i], true)
 				end
 				G.FUNCS.discard_cards_from_highlighted()
