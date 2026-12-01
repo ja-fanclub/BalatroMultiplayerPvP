@@ -1,5 +1,5 @@
 -- The Order's deck shuffle on one match: host and guest with different messy decks, on a fixed
--- seed, discarding through the deck in step. Used by pair_order_old (main's old shuffle) and
+-- seed, 4 discards in step, with the deck view before and after. Used by pair_order_old (main's old shuffle) and
 -- pair_order_new (the installed MPAPI, PR #83). Run old first: new then compares against it.
 return function(P, version)
 local OLD = version == "old"
@@ -9,7 +9,8 @@ local SAVED = (os.getenv("BMP_PAIR_DIR") or "."):match("^(.*)/[^/]*$") .. "/bmp-
 
 local SEED = "ORDERPVP"
 
--- messy decks; count > 1 means copies, like a Death build
+-- messy decks; count > 1 means copies, like a Death build. Both are 59 cards with 12 enhanced
+-- and 3 plain copies, in different groups (host 4/2/2, guest 3/2/3).
 local SPEC = {
 	host = {
 		{ id = 13, suit = "Spades", enh = "m_gold", count = 4 },
@@ -24,12 +25,12 @@ local SPEC = {
 	guest = {
 		{ id = 11, suit = "Clubs", enh = "m_glass", seal = "Red", count = 3 },
 		{ id = 9, suit = "Diamonds", enh = "m_gold", count = 2 },
-		{ id = 12, suit = "Diamonds", count = 2 },
+		{ id = 4, suit = "Clubs", enh = "m_stone", count = 3 },
+		{ id = 12, suit = "Diamonds", count = 3 },
 		{ id = 7, suit = "Spades", enh = "m_steel", seal = "Purple", edition = "holo" },
 		{ id = 5, suit = "Diamonds", enh = "m_lucky" },
 		{ id = 4, suit = "Spades", enh = "m_mult" },
 		{ id = 8, suit = "Hearts", enh = "m_wild" },
-		{ id = 2, suit = "Clubs", seal = "Blue" },
 	},
 }
 
@@ -185,6 +186,7 @@ local function place_window()
 end
 
 local order -- the deck right after the Small blind's shuffle
+local DISCARDS = 4
 local last_discard, discards = 0, 0
 
 -- prints this match's pairs; returns the total and largest gap, and how many pairs
@@ -271,17 +273,13 @@ return P.steps(
 		end,
 	},
 	P.sync("in_blind"),
-	-- both discard the five leftmost cards together, about every 1.5 seconds, so the same draw
-	-- lands at the same moment in both windows; a finished deck stops waiting
+	-- both discard the five leftmost cards together, 4 times, about every 1.5 seconds, so the
+	-- same draw lands at the same moment in both windows
 	{
 		until_ = function()
-			if #G.deck.cards == 0 and not G.CONTROLLER.locked then
-				P.put("discards_" .. SIDE, "done")
-				return true
-			end
+			if discards == DISCARDS then return not G.CONTROLLER.locked and G.STATE == G.STATES.SELECTING_HAND end
 			for _, role in ipairs(P.roles) do
-				local theirs = P.get("discards_" .. role) or "0"
-				if theirs ~= "done" and tonumber(theirs) < discards then return false end
+				if tonumber(P.get("discards_" .. role) or "0") < discards then return false end
 			end
 			local now = love.timer.getTime()
 			if
@@ -302,12 +300,27 @@ return P.steps(
 			end
 			return false
 		end,
-		timeout = 300,
+		timeout = 120,
+		wait = 2,
 		run = function(S)
-			S.check(true, SIDE .. " discarded through the deck")
+			S.check(true, SIDE .. " discarded " .. DISCARDS .. " times")
 		end,
 	},
-	P.sync("drawn", 300),
+	P.sync("discarded"),
+	-- the deck view again, 10 seconds
+	{
+		wait = 1,
+		run = function()
+			if not pcall(G.FUNCS.deck_info) then G.FUNCS.overlay_menu({ definition = G.UIDEF.deck_info() }) end
+		end,
+	},
+	{
+		wait = 10,
+		run = function()
+			G.FUNCS.exit_overlay_menu()
+		end,
+	},
+	P.sync("drawn"),
 	P.only("host", {
 		run = function(S)
 			local total, worst, n, lines = report()
